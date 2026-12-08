@@ -18,9 +18,6 @@ make_two_polys <- function(crs = 4326) {
   sf::st_sf(value = c(10, 20), grp = c("a", "b"), geometry = sf::st_sfc(left, right, crs = crs))
 }
 
-# WKB encoding of a geometry column
-wkb <- function(x) sf::st_as_binary(if (inherits(x, "sf")) x$geometry else x)
-
 # Single-band (row, col) matrix view of a RArray, whose raw array is indexed [x, y, band]
 r_mat <- function(r) t(r$to_raster()[,, 1])
 
