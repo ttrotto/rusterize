@@ -120,20 +120,20 @@ dataset and resolution as the Python benchmarks (1/600°, ~185 × 105 m), burnin
 
 | expr                |     min |      lq |    mean |  median |      uq |     max | neval |
 | ------------------- | ------: | ------: | ------: | ------: | ------: | ------: | ----: |
-| rusterize_large_f64 |  3.2532 |  3.4713 |  4.2505 |  3.8292 |  5.4470 |  6.1742 |    10 |
-| rusterize_small_f64 |  0.2857 |  0.3841 |  0.7996 |  0.4817 |  0.8398 |  2.3760 |    10 |
-| fasterize_large_f64 | 36.9160 | 38.2534 | 40.9715 | 40.2552 | 44.3356 | 46.5481 |    10 |
-| fasterize_small_f64 |  0.1786 |  0.1816 |  0.2567 |  0.2031 |  0.3116 |  0.5180 |    10 |
+| rusterize_large_f64 |  2.0366 |  2.5424 |  3.3418 |  3.5455 |  4.0660 |  4.4723 |    10 |
+| rusterize_small_f64 |  0.2684 |  0.3841 |  0.6045 |  0.4039 |  0.4937 |  2.2071 |    10 |
+| fasterize_large_f64 | 31.0888 | 34.2545 | 38.5178 | 40.0117 | 41.5692 | 45.8881 |    10 |
+| fasterize_small_f64 |  0.1379 |  0.1934 |  0.2225 |  0.1965 |  0.2307 |  0.4340 |    10 |
 
 And without the template creation time (**rusterize** still needs to create the raster internally):
 
 | expr                |    min |     lq |   mean | median |     uq |    max | neval |
 | ------------------- | -----: | -----: | -----: | -----: | -----: | -----: | ----: |
-| rusterize_large_f64 | 3.2988 | 3.4865 | 3.6887 | 3.6269 | 3.8646 | 4.2427 |    10 |
-| rusterize_small_f64 | 0.3431 | 0.3463 | 0.6871 | 0.4465 | 1.0102 | 1.4237 |    10 |
-| fasterize_large_f64 | 2.4164 | 2.5119 | 2.9234 | 2.8285 | 2.8804 | 3.9946 |    10 |
-| fasterize_small_f64 | 0.1219 | 0.1231 | 0.2315 | 0.1464 | 0.2244 | 0.8348 |    10 |
+| rusterize_large_f64 | 2.4028 | 2.4525 | 2.6316 | 2.6226 | 2.7394 | 2.9225 |    10 |
+| rusterize_small_f64 | 0.3537 | 0.3845 | 0.4499 | 0.3908 | 0.4881 | 0.8014 |    10 |
+| fasterize_large_f64 | 2.4903 | 2.5334 | 2.9206 | 2.8812 | 3.2044 | 3.5705 |    10 |
+| fasterize_small_f64 | 0.1267 | 0.1274 | 0.1545 | 0.1334 | 0.1805 | 0.2418 |    10 |
 
-Including the template, **rusterize** is about **10×** faster than `fasterize` on the large dataset (3.8 s against 40.3 s, median). With a template already
-built, `fasterize` is faster: most of the time of **rusterize** in R goes into
-building the output `terra::SpatRaster`, while the rasterization itself is fast (see the Python benchmarks).
+Including the template, **rusterize** is about **11×** faster than `fasterize` on the large dataset (3.5 s against 40.0 s, median). With a template already
+built, the two are close on the large dataset and `fasterize` is faster on the small one (0.13 s against 0.39 s): most of the time of
+**rusterize** in R goes into building the output `terra::SpatRaster`, while the rasterization itself is fast (see the Python benchmarks).
