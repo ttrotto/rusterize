@@ -17,12 +17,6 @@ pub(crate) struct PixelCache {
 
 impl PixelCache {
     pub(crate) fn reset(&mut self, linedges: &[LineEdge], raster_info: &RasterInfo) {
-        // clear visited blocks
-        for &block in &self.burned {
-            self.blocks[block] = 0;
-        }
-        self.burned.clear();
-
         // resize to the bbox of `linedges` and at most the raster bounding box.
         let (xmin, ymin, xmax, ymax) = linedges.iter().fold(
             (f64::MAX, f64::MAX, f64::MIN, f64::MIN),
@@ -43,11 +37,16 @@ impl PixelCache {
         let width = (xmax + 1).saturating_sub(xmin);
         let height = (ymax + 1).saturating_sub(ymin);
 
-        // reset blocks size if needed
+        // clear blocks if needed
         let n_blocks = (width * height).div_ceil(64);
         if self.blocks.len() < n_blocks {
             self.blocks = vec![0_u64; n_blocks];
+        } else {
+            for &block in &self.burned {
+                self.blocks[block] = 0;
+            }
         }
+        self.burned.clear();
 
         (self.width, self.height, self.xmin, self.ymin) = (width, height, xmin, ymin);
     }
