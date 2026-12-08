@@ -155,18 +155,7 @@ rusterize <- function(
 
   geometry <- sf::st_geometry(data)
 
-  r_array <- rusterize_r(
-    sf::st_as_binary(geometry),
-    raw_raster_info,
-    fun,
-    background,
-    all_touched,
-    encoding,
-    dtype,
-    field,
-    by,
-    burn
-  )
+  r_array <- rusterize_r(geometry, raw_raster_info, fun, background, all_touched, encoding, dtype, field, by, burn)
 
   if (encoding == "dense") {
     return(.array_to_rast(r_array$to_raster(), r_array))
