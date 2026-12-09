@@ -39,9 +39,17 @@ jobs:
           latest=$(curl -sSfL "${ZENODO_API}/records/${CONCEPT_ID}" | jq -r .id)
           echo "Latest version: ${latest}"
 
-          # open a draft for the new version
-          draft=$(api -X POST "${ZENODO_API}/deposit/depositions/${latest}/actions/newversion" \
-            | jq -r '.links.latest_draft // .links.self')
+          # reuse an unfinished draft so a failed run can be retried
+          deposition="${ZENODO_API}/deposit/depositions/${latest}"
+          draft=$(api "${deposition}" | jq -r '.links.latest_draft // empty')
+          if [[ -z "${draft}" ]]; then
+            draft=$(api -X POST "${deposition}/actions/newversion" \
+              | jq -r '.links.latest_draft // .links.self // empty')
+          fi
+          if [[ -z "${draft}" ]]; then
+            echo "Zenodo did not return a draft URL for deposition ${latest}" >&2
+            exit 1
+          fi
           draft_json=$(api "${draft}")
 
           # drop the files inherited from the previous version, then upload this tag's archive
