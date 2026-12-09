@@ -1,0 +1,20 @@
+name: Test R-universe build
+
+# Runs the same steps as r-universe (linux, windows, macos, wasm) without deploying anything.
+# https://github.com/r-universe-org/workflows
+
+on:
+  push:
+    branches: [main]
+    paths: ["R/**", "rust/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+  pull_request:
+    paths: ["R/**", "rust/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: R-universe testing
+    uses: r-universe-org/workflows/.github/workflows/build.yml@v3
+    with:
+      universe: ${{ github.repository_owner }}
+      subdir: R/rusterize
