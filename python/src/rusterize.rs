@@ -4,7 +4,7 @@ use crate::{
     prelude::*,
 };
 use num_traits::One;
-use numpy::{Element, PyReadonlyArray1};
+use numpy::{Element, PyArray1, PyArrayMethods, PyReadonlyArray1};
 use polars::prelude::*;
 use pyo3::{
     conversion::FromPyObject,
@@ -12,7 +12,7 @@ use pyo3::{
     prelude::*,
     types::PyAny,
 };
-use pyo3_polars::PyDataFrame;
+use pyo3_polars::PySeries;
 use rusterize::prelude::*;
 
 macro_rules! dispatch_rusterize {
@@ -25,7 +25,7 @@ macro_rules! dispatch_rusterize {
                 ($str_val, "xarray" | "numpy") => rusterize_py_impl::<DenseArray<$rust_type>>($py, $ctx),
                 ($str_val, "sparse") => rusterize_py_impl::<SparseArray<$rust_type>>($py, $ctx),
             )*
-            _ => unimplemented!("Invalid dtype or encoding provided."),
+            _ => return Err(PyValueError::new_err("Invalid dtype or encoding provided.")),
         }
     };
 }
@@ -35,9 +35,9 @@ struct Context<'py> {
     raster_info: RasterInfo,
     pixel_fn: PixelFunction,
     pybackground: Option<&'py Bound<'py, PyAny>>,
-    df: Option<DataFrame>,
-    pyfield: Option<&'py str>,
-    pyby: Option<&'py str>,
+    pycolumn: Option<PySeries>,
+    pyby_codes: Option<PyReadonlyArray1<'py, u32>>,
+    pyby_labels: Option<Vec<String>>,
     pyburn: Option<&'py Bound<'py, PyAny>>,
     opt_flags: OptionalFlags,
 }
@@ -52,67 +52,45 @@ where
         .and_then(|inner| inner.extract().ok())
         .unwrap_or_default();
 
-    let prepared = match &ctx.df {
-        Some(df) => {
-            let mut exprs: Vec<Expr> = Vec::new();
-            if let Some(field) = ctx.pyfield {
-                exprs.push(col(field).cast(<A::Dtype>::polars_dtype()).alias("field"));
-            }
-            if let Some(by) = ctx.pyby {
-                exprs.push(col(by).cast(DataType::String).alias("by"));
-            }
-            Some(
-                df.clone()
-                    .lazy()
-                    .select(exprs)
-                    .collect()
-                    .map_err(|e| PyRuntimeError::new_err(e.to_string()))?,
-            )
-        }
-        _ => None,
-    };
-
     let arr: PyReadonlyArray1<A::Dtype>;
-
-    let field = match (&prepared, ctx.pyfield) {
-        (Some(df), Some(_)) => FieldSource::Column(df.column("field").unwrap().clone()),
-        _ => match ctx.pyburn {
-            None => FieldSource::Scalar(<A::Dtype>::one()),
-            Some(b) => match b.extract::<A::Dtype>() {
-                Ok(scalar) => FieldSource::Scalar(scalar),
-                Err(_) => {
-                    arr = b.extract::<PyReadonlyArray1<A::Dtype>>()?;
-                    FieldSource::Array(arr.as_array())
-                }
-            },
+    let field = match (ctx.pycolumn, ctx.pyburn) {
+        (Some(s), _) => {
+            let ca = Series::from(s)
+                .strict_cast(&<A::Dtype>::polars_dtype())
+                .map_err(|e| PyValueError::new_err(e.to_string()))?
+                .unpack::<<A::Dtype as PolarsHandler>::ChunkedArrayType>()
+                .map_err(|e| PyValueError::new_err(e.to_string()))?
+                .clone();
+            FieldSource::Polars(ca)
+        }
+        (None, Some(b)) => match b.cast::<PyArray1<A::Dtype>>() {
+            Ok(a) => {
+                arr = a.readonly();
+                FieldSource::Array(arr.as_array())
+            }
+            Err(_) => {
+                let scalar = b
+                    .extract::<A::Dtype>()
+                    .map_err(|_| PyValueError::new_err("`burn` must be a scalar or 1D array matching `dtype`"))?;
+                FieldSource::Scalar(scalar)
+            }
         },
+        (None, None) => FieldSource::Scalar(<A::Dtype>::one()),
     };
 
-    // force every geometry to have a corresponding by value, errors if nulls
-    let by = match (&prepared, ctx.pyby) {
-        (Some(df), Some(_)) => {
-            let ca = df.column("by").unwrap().str().unwrap();
-
-            if ca.null_count() > 0 {
-                return Err(PyRuntimeError::new_err(
-                    "Found nulls in `by` column. Consider droppping them.",
-                ));
-            }
-
-            let by_vec = ca
-                .downcast_iter()
-                .flat_map(|a| a.values_iter())
-                .map(str::to_owned)
-                .collect::<Vec<String>>();
-            Some(by_vec)
-        }
+    // nulls arrive as out-of-range codes and are rejected by the core
+    let by = match (&ctx.pyby_codes, &ctx.pyby_labels) {
+        (Some(codes), Some(labels)) => Some(ByGroups {
+            codes: codes.as_slice()?,
+            labels,
+        }),
         _ => None,
     };
 
     let rctx = RasterizeContext {
         raster_info: ctx.raster_info,
         field,
-        by: by.as_deref(),
+        by,
         pixel_fn: ctx.pixel_fn,
         background,
         all_touched: ctx.opt_flags.all_touched,
@@ -126,23 +104,22 @@ where
 
 #[pyfunction]
 #[pyo3(name = "_rusterize")]
-#[pyo3(signature = (geometry, raw_raster_info, pypixel_fn, pydf=None, pyfield=None, pyby=None, pyburn=None, pybackground=None, pytouched=false, pyencoding="xarray", pydtype="float64"))]
+#[pyo3(signature = (geometry, raw_raster_info, pypixel_fn, pycolumn=None, pyby_codes=None, pyby_labels=None, pyburn=None, pybackground=None, pytouched=false, pyencoding="xarray", pydtype="float64"))]
 #[allow(clippy::too_many_arguments)]
 fn rusterize_py<'py>(
     py: Python<'py>,
     geometry: ParsedGeometry,
     raw_raster_info: RawRasterInfo,
     pypixel_fn: &'py str,
-    pydf: Option<PyDataFrame>,
-    pyfield: Option<&'py str>,
-    pyby: Option<&'py str>,
+    pycolumn: Option<PySeries>,
+    pyby_codes: Option<PyReadonlyArray1<'py, u32>>,
+    pyby_labels: Option<Vec<String>>,
     pyburn: Option<&'py Bound<PyAny>>,
     pybackground: Option<&'py Bound<PyAny>>,
     pytouched: bool,
     pyencoding: &str,
     pydtype: &str,
 ) -> PyResult<PyOutput<'py>> {
-    let df: Option<DataFrame> = pydf.map(|inner| inner.into());
     let raster_info = raw_raster_info
         .build(geometry.as_ref())
         .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
@@ -156,9 +133,9 @@ fn rusterize_py<'py>(
         raster_info,
         pixel_fn,
         pybackground,
-        df,
-        pyfield,
-        pyby,
+        pycolumn,
+        pyby_codes,
+        pyby_labels,
         pyburn,
         opt_flags,
     };

@@ -15,12 +15,15 @@ use num_traits::Num;
 const EPSILON_INTERSECT: f64 = 1e-4;
 const TOLERANCE: f64 = 1e-9;
 
-pub struct Standard<const DEDUP: bool = false>;
+pub struct StandardBase<const DEDUP: bool>;
+pub type Standard = StandardBase<false>;
+pub type StandardCached = StandardBase<true>;
+
 pub struct AllTouchedBase<const DEDUP: bool>;
 pub type AllTouched = AllTouchedBase<false>;
 pub type AllTouchedCached = AllTouchedBase<true>;
 
-/// Strategy for burning a single [`geo::Linestring`].
+/// Strategy for burning a single [`geo::LineString`].
 /// `all_touched` burns all pixels that are touched by the line.
 pub(crate) trait LineBurnStrategy {
     const IS_ALL_TOUCHED: bool;
@@ -32,11 +35,10 @@ pub(crate) trait LineBurnStrategy {
         W: PixelWriter<N>;
 }
 
-impl<const DEDUP: bool> LineBurnStrategy for Standard<DEDUP> {
+impl<const DEDUP: bool> LineBurnStrategy for StandardBase<DEDUP> {
     const IS_ALL_TOUCHED: bool = false;
     const REQUIRES_DEDUP: bool = DEDUP;
 
-    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn burn_line<N, W>(linedges: &[LineEdge], raster_info: &RasterInfo, field_value: N, writer: &mut W, background: N)
     where
         N: Num + Copy,
@@ -48,9 +50,8 @@ impl<const DEDUP: bool> LineBurnStrategy for Standard<DEDUP> {
 
         let nrows = raster_info.nrows as isize;
         let ncols = raster_info.ncols as isize;
-        let last_idx = linedges.len() - 1;
 
-        for (idx, edge) in linedges.iter().enumerate() {
+        for edge in linedges {
             let mut ix0 = edge.x0.floor() as isize;
             let ix1 = edge.x1.floor() as isize;
             let mut iy0 = edge.y0.floor() as isize;
@@ -83,8 +84,8 @@ impl<const DEDUP: bool> LineBurnStrategy for Standard<DEDUP> {
                 }
             }
 
-            // rasterize last pixel if very last and geometry is not closed
-            if idx == last_idx && !edge.is_closed && ix0 >= 0 && ix0 < ncols && iy0 >= 0 && iy0 < nrows {
+            // the loop stops before the end pixel: burn it for every segment, dedup handles shared vertices
+            if ix0 >= 0 && ix0 < ncols && iy0 >= 0 && iy0 < nrows {
                 writer.write(iy0 as usize, ix0 as usize, field_value, background);
             }
         }
@@ -95,7 +96,6 @@ impl<const DEDUP: bool> LineBurnStrategy for AllTouchedBase<DEDUP> {
     const IS_ALL_TOUCHED: bool = true;
     const REQUIRES_DEDUP: bool = DEDUP;
 
-    #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn burn_line<N, W>(linedges: &[LineEdge], raster_info: &RasterInfo, field_value: N, writer: &mut W, background: N)
     where
         N: Num + Copy,
@@ -246,7 +246,6 @@ impl<const DEDUP: bool> LineBurnStrategy for AllTouchedBase<DEDUP> {
     }
 }
 
-#[cfg_attr(feature = "hotpath", hotpath::measure)]
 pub(super) fn burn_point<N, W>(pointedges: &[PointEdge], field_value: N, writer: &mut W, background: N)
 where
     N: Num + Copy,
@@ -257,9 +256,9 @@ where
     }
 }
 
-#[cfg_attr(feature = "hotpath", hotpath::measure)]
 pub(super) fn burn_polygon<N, W>(
     polyedges: &mut Vec<PolyEdge>,
+    active_edges: &mut Vec<PolyEdge>,
     raster_info: &RasterInfo,
     field_value: N,
     writer: &mut W,
@@ -278,7 +277,7 @@ pub(super) fn burn_polygon<N, W>(
     // start with first y line (polyedges is non-empty, checked above)
     let mut yline = polyedges[0].ystart;
 
-    let mut active_edges = Vec::new();
+    active_edges.clear();
 
     let ncols = raster_info.ncols as f64;
     while yline < raster_info.nrows && (!active_edges.is_empty() || !polyedges.is_empty()) {
@@ -302,9 +301,9 @@ pub(super) fn burn_polygon<N, W>(
         active_edges.sort_unstable_by(|a, b| a.x_at_yline.total_cmp(&b.x_at_yline));
 
         // fill pixels
-        for chunk in active_edges.chunks_exact(2) {
-            let x1 = &chunk[0].x_at_yline;
-            let x2 = &chunk[1].x_at_yline;
+        for [left, right] in active_edges.as_chunks::<2>().0 {
+            let x1 = &left.x_at_yline;
+            let x2 = &right.x_at_yline;
 
             // round down
             let xstart = (x1 + 0.5).floor().clamp(0.0, ncols) as usize;

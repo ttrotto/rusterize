@@ -1,4 +1,3 @@
-use crate::rasterization::pixel_functions::PixelFn;
 use num_traits::Num;
 use std::ops::AddAssign;
 
@@ -42,7 +41,7 @@ impl_maybe_nan_for_int!(u8, u16, u32, u64, i8, i16, i32, i64);
 /// Handle polars dtypes and conversions.
 #[cfg(feature = "polars")]
 pub trait PolarsHandler: polars::prelude::Literal + Send + Sync {
-    type ChunkedArrayType: polars::prelude::PolarsNumericType<Native = Self> + 'static;
+    type ChunkedArrayType: polars::prelude::PolarsNumericType<Native = Self> + Clone + 'static;
     fn polars_dtype() -> polars::prelude::DataType;
     fn from_named_vec(name: &str, vec: &[Self]) -> polars::prelude::Column
     where
@@ -88,16 +87,23 @@ pub trait RasterDtype: Num + Copy + AddAssign + PartialOrd + NaNAware + Send + S
 #[cfg(not(feature = "polars"))]
 impl<N: Num + Copy + AddAssign + PartialOrd + NaNAware + Send + Sync> RasterDtype for N {}
 
+/// Group of every geometry: `codes[i]` indexes `labels`. Each label with geometries becomes one band, in label order.
+#[derive(Clone, Copy)]
+pub struct ByGroups<'a> {
+    pub codes: &'a [u32],
+    pub labels: &'a [String],
+}
+
 /// Spatial + value context handed to the rasterization engine.
 #[derive(Clone)]
-pub struct RasterizeContext<'a, N> {
+pub struct RasterizeContext<'a, N: RasterDtype> {
     /// The spatial information of the final raster.
     pub raster_info: RasterInfo,
     /// The values to burn.
     pub field: FieldSource<'a, N>,
     /// Specify the grouping of the geometries into multiple bands in the final raster. None is no grouping.
     /// For this to work, `by` has to have the same length of the geometries.
-    pub by: Option<&'a [String]>,
+    pub by: Option<ByGroups<'a>>,
     /// Describes what happens to overlapping pixels.
     pub pixel_fn: PixelFunction,
     pub background: N,
@@ -105,15 +111,8 @@ pub struct RasterizeContext<'a, N> {
     pub all_touched: bool,
 }
 
-impl<'a, N> RasterizeContext<'a, N> {
-    pub(crate) fn pixel_fn(&self) -> PixelFn<N>
-    where
-        N: Num + Copy + AddAssign + PartialOrd + NaNAware,
-    {
-        self.pixel_fn.to_function()
-    }
-
+impl<'a, N: RasterDtype> RasterizeContext<'a, N> {
     pub(crate) fn requires_dedup(&self) -> bool {
-        self.all_touched && matches!(self.pixel_fn, PixelFunction::Sum | PixelFunction::Count)
+        matches!(self.pixel_fn, PixelFunction::Sum | PixelFunction::Count)
     }
 }
