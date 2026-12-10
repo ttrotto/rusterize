@@ -33,11 +33,30 @@ jobs:
       - name: Publish a new Zenodo version
         run: |
           set -euo pipefail
-          # --fail-with-body prints Zenodo's error message instead of just "error: 400"
-          api() { curl -sS --fail-with-body -H "Authorization: Bearer ${ZENODO_TOKEN}" "$@"; }
+          # on failure, print the HTTP status, request and Zenodo's error body (never the token)
+          api() {
+            local body code method=GET url="" prev="" arg
+            for arg in "$@"; do
+              [[ "${prev}" == "-X" ]] && method="${arg}"
+              [[ "${arg}" == http* ]] && url="${arg}"
+              prev="${arg}"
+            done
+            [[ " $* " == *" --upload-file "* ]] && method=PUT
+            body=$(mktemp)
+            code=$(curl -sS -o "${body}" -w '%{http_code}' -H "Authorization: Bearer ${ZENODO_TOKEN}" "$@") || {
+              echo "::error::curl failed: ${method} ${url}" >&2; return 1
+            }
+            if (( code >= 400 )); then
+              echo "::error::Zenodo ${code} on ${method} ${url}: $(head -c 2000 "${body}")" >&2
+              echo "Zenodo ${code} on ${method} ${url}" >&2
+              jq . "${body}" >&2 2>/dev/null || cat "${body}" >&2
+              return 1
+            fi
+            cat "${body}"
+          }
 
           # newest published version of the concept (the bare concept id can resolve to a deleted draft and return 410)
-          latest=$(curl -sSf -G "${ZENODO_API}/records" \
+          latest=$(api -G "${ZENODO_API}/records" \
             --data-urlencode "q=conceptrecid:${CONCEPT_ID}" \
             --data-urlencode "all_versions=true" \
             --data-urlencode "sort=mostrecent" \
@@ -64,16 +83,20 @@ jobs:
 
           # drop the files inherited from the previous version, then upload this tag's archive
           for file_url in $(jq -r '.files[]?.links.self' <<< "${draft_json}"); do
+            echo "Deleting inherited file ${file_url}"
             api -X DELETE "${file_url}"
           done
           file="rusterize-${TAG}.zip"
-          api --upload-file "${file}" "$(jq -r .links.bucket <<< "${draft_json}")/${file}" > /dev/null
+          echo "Uploading ${file}"
+          api --upload-file "${file}" "$(jq -r .links.bucket <<< "${draft_json}")/${file}"; echo
 
           # keep the previous metadata, only bump version and date
           jq --arg version "${TAG}" --arg date "$(date -u +%F)" \
-            '{metadata: (.metadata | del(.doi) | .version = $version | .publication_date = $date)}' \
+            '{metadata: (.metadata | del(.doi, .prereserve_doi) | .version = $version | .publication_date = $date)}' \
             <<< "${draft_json}" > metadata.json
-          api -X PUT -H "Content-Type: application/json" --data @metadata.json "${draft}" > /dev/null
+          echo "Updating metadata:"; jq -c . metadata.json
+          api -X PUT -H "Content-Type: application/json" --data @metadata.json "${draft}"; echo
 
+          echo "Publishing"
           doi=$(api -X POST "${draft}/actions/publish" | jq -r .doi)
           echo "Published https://doi.org/${doi}" | tee -a "${GITHUB_STEP_SUMMARY}"
