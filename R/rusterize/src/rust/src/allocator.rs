@@ -8,9 +8,9 @@ use mimalloc::MiMalloc;
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 
-#[cfg(target_family = "unix")]
+#[cfg(all(target_family = "unix", not(target_arch = "wasm32")))]
 use tikv_jemallocator::Jemalloc;
 
-#[cfg(target_family = "unix")]
+#[cfg(all(target_family = "unix", not(target_arch = "wasm32")))]
 #[global_allocator]
 static GLOBAL: Jemalloc = Jemalloc;
