@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ZENODO_API: https://zenodo.org/api
-      # concept record: always resolves to the latest version, so the DOI in the README never changes
+      # concept record id: groups all versions, so the concept DOI in the README never changes
       CONCEPT_ID: "21042795"
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
       ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
@@ -36,8 +36,12 @@ jobs:
           # --fail-with-body prints Zenodo's error message instead of just "error: 400"
           api() { curl -sS --fail-with-body -H "Authorization: Bearer ${ZENODO_TOKEN}" "$@"; }
 
-          # the concept id redirects to its newest published version
-          latest=$(curl -sSfL "${ZENODO_API}/records/${CONCEPT_ID}" | jq -r .id)
+          # newest published version of the concept (the bare concept id can resolve to a deleted draft and return 410)
+          latest=$(curl -sSf -G "${ZENODO_API}/records" \
+            --data-urlencode "q=conceptrecid:${CONCEPT_ID}" \
+            --data-urlencode "all_versions=true" \
+            --data-urlencode "sort=mostrecent" \
+            --data-urlencode "size=1" | jq -er '.hits.hits[0].id')
           echo "Latest version: ${latest}"
 
           # reuse an unfinished draft so a failed run can be retried, otherwise open a new one
