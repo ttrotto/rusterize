@@ -44,19 +44,20 @@ jobs:
             --data-urlencode "size=1" | jq -er '.hits.hits[0].id')
           echo "Latest version: ${latest}"
 
-          # reuse an unfinished draft so a failed run can be retried, otherwise open a new one
+          # reuse an unfinished draft so a failed run can be retried, otherwise open a new one.
+          # latest_draft may be a records/<id>/draft link, and on a record without a draft it can point back at the
+          # published record itself, so only accept an id that differs from the published version
+          draft_id_of() { sed -E 's#.*/(depositions|records)/([0-9]+).*#\2#' <<< "$1"; }
           deposition="${ZENODO_API}/deposit/depositions/${latest}"
-          draft=$(api "${deposition}" | jq -r '.links.latest_draft // empty')
-          if [[ -z "${draft}" ]]; then
-            draft=$(api -X POST "${deposition}/actions/newversion" \
-              | jq -r '.links.latest_draft // empty')
+          draft_id=$(draft_id_of "$(api "${deposition}" | jq -r '.links.latest_draft // empty')")
+          if [[ -z "${draft_id}" || "${draft_id}" == "${latest}" ]]; then
+            resp=$(api -X POST "${deposition}/actions/newversion")
+            draft_id=$(draft_id_of "$(jq -r '.links.latest_draft // empty' <<< "${resp}")")
+            if [[ -z "${draft_id}" || "${draft_id}" == "${latest}" ]]; then
+              echo "Zenodo did not return a new draft for deposition ${latest}: ${resp}" >&2
+              exit 1
+            fi
           fi
-          if [[ -z "${draft}" ]]; then
-            echo "Zenodo did not return a draft URL for deposition ${latest}" >&2
-            exit 1
-          fi
-          # latest_draft may be a records/<id>/draft link; always talk to the deposit API using the draft id
-          draft_id=$(sed -E 's#.*/(depositions|records)/([0-9]+).*#\2#' <<< "${draft}")
           draft="${ZENODO_API}/deposit/depositions/${draft_id}"
           echo "Draft: ${draft}"
           draft_json=$(api "${draft}")
