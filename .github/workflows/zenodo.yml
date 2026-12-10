@@ -63,14 +63,18 @@ jobs:
             --data-urlencode "size=1" | jq -er '.hits.hits[0].id')
           echo "Latest version: ${latest}"
 
-          # reuse an unfinished draft so a failed run can be retried, otherwise open a new one.
-          # latest_draft may be a records/<id>/draft link, and on a record without a draft it can point back at the
-          # published record itself, so only accept an id that differs from the published version
-          draft_id_of() { sed -E 's#.*/(depositions|records)/([0-9]+).*#\2#' <<< "$1"; }
-          deposition="${ZENODO_API}/deposit/depositions/${latest}"
-          draft_id=$(draft_id_of "$(api "${deposition}" | jq -r '.links.latest_draft // empty')")
-          if [[ -z "${draft_id}" || "${draft_id}" == "${latest}" ]]; then
-            resp=$(api -X POST "${deposition}/actions/newversion")
+          # Zenodo allows one open draft per concept, and newversion fails with a misleading "files.enabled" error
+          # if one exists. The deposition's latest_draft link is unreliable (it can point back at the published
+          # record), so look for an unfinished draft of this concept in the user's depositions and reuse it.
+          draft_id=$(api -G "${ZENODO_API}/deposit/depositions" \
+            --data-urlencode "status=draft" --data-urlencode "size=100" \
+            | jq -r --arg c "${CONCEPT_ID}" '[.[] | select((.conceptrecid | tostring) == $c and .state != "done")][0].id // empty')
+          if [[ -n "${draft_id}" ]]; then
+            echo "Reusing unfinished draft ${draft_id}"
+          else
+            # latest_draft may be a records/<id>/draft link, so only keep the numeric id
+            draft_id_of() { sed -E 's#.*/(depositions|records)/([0-9]+).*#\2#' <<< "$1"; }
+            resp=$(api -X POST "${ZENODO_API}/deposit/depositions/${latest}/actions/newversion")
             draft_id=$(draft_id_of "$(jq -r '.links.latest_draft // empty' <<< "${resp}")")
             if [[ -z "${draft_id}" || "${draft_id}" == "${latest}" ]]; then
               echo "Zenodo did not return a new draft for deposition ${latest}: ${resp}" >&2
