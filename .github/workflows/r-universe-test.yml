@@ -4,9 +4,6 @@ name: Test R-universe build
 # https://github.com/r-universe-org/workflows
 
 on:
-  push:
-    branches: [main]
-    paths: ["R/**", "rust/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
   pull_request:
     paths: ["R/**", "rust/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
   workflow_dispatch:
