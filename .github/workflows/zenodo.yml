@@ -96,7 +96,7 @@ jobs:
 
           # keep the previous metadata, only bump version and date
           jq --arg version "${TAG}" --arg date "$(date -u +%F)" \
-            '{metadata: (.metadata | del(.doi, .prereserve_doi) | .version = $version | .publication_date = $date)}' \
+            '{metadata: (.metadata | del(.doi, .prereserve_doi, .dates) | .version = $version | .publication_date = $date)}' \
             <<< "${draft_json}" > metadata.json
           echo "Updating metadata:"; jq -c . metadata.json
           api -X PUT -H "Content-Type: application/json" --data @metadata.json "${draft}"; echo
