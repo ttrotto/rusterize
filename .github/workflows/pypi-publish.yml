@@ -3,17 +3,19 @@ name: PyPi Publish
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   check-version:
-    if: startsWith(github.ref_name, 'py-v')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'py-v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - name: Verify release tag matches Cargo.toml version
+        if: github.event_name == 'release'
         shell: bash
         run: |
           cargo_version=$(grep -m1 '^version = ' python/Cargo.toml | sed -E 's/^version = "(.*)"/\1/')
@@ -32,13 +34,13 @@ jobs:
       fail-fast: true
       matrix:
         platform:
-          - runner: ubuntu-22.04
+          - runner: ubuntu-latest
             target: x86_64
-          - runner: ubuntu-22.04
+          - runner: ubuntu-latest
             target: aarch64
-          - runner: ubuntu-22.04
+          - runner: ubuntu-latest
             target: armv7
-          - runner: ubuntu-22.04
+          - runner: ubuntu-latest
             target: ppc64le
     steps:
       - uses: actions/checkout@v5
@@ -74,11 +76,11 @@ jobs:
       fail-fast: true
       matrix:
         platform:
-          - runner: ubuntu-22.04
+          - runner: ubuntu-latest
             target: x86_64
-          - runner: ubuntu-22.04
+          - runner: ubuntu-latest
             target: aarch64
-          - runner: ubuntu-22.04
+          - runner: ubuntu-latest
             target: armv7
     steps:
       - uses: actions/checkout@v5
@@ -152,7 +154,7 @@ jobs:
         platform:
           - runner: macos-15-intel
             target: x86_64
-          - runner: macos-14
+          - runner: macos-latest
             target: aarch64
     steps:
       - uses: actions/checkout@v5
